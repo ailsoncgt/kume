@@ -1,0 +1,110 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python manage.py runserver 0.0.0.0:8000
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: kume.settings.dev
+    ports:
+      - "8001:8000"
+    volumes:
+      - ./:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - kume-network
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A kume worker -l info --concurrency=2
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: kume.settings.dev
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - ./:/app
+    depends_on:
+      app:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - kume-network
+
+  beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: celery -A kume beat -l info
+    env_file: .env
+    environment:
+      DJANGO_SETTINGS_MODULE: kume.settings.dev
+      RUN_MIGRATIONS: "false"
+    volumes:
+      - ./:/app
+    depends_on:
+      app:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - kume-network
+
+  postgres:
+    image: postgres:19.0-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kume}
+      POSTGRES_USER: ${POSTGRES_USER:-kume}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kume}
+    restart: unless-stopped
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    ports:
+      - "5434:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-kume} -d ${POSTGRES_DB:-kume}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - kume-network
+
+  valkey:
+    image: valkey/valkey:9.2.2-alpine
+    command: >
+      valkey-server
+      --appendonly yes
+      --save 60 1
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    restart: unless-stopped
+    volumes:
+      - valkey_data:/data
+    ports:
+      - "6381:6379"
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - kume-network
+
+volumes:
+  postgres_data:
+  valkey_data:
+
+networks:
+  kume-network:
+    driver: bridge

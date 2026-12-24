@@ -1,0 +1,32 @@
+FROM python:3.15.3-slim-trixie
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    DJANGO_SETTINGS_MODULE=kume.settings.prod
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-prod.txt .
+RUN pip install --no-cache-dir -r requirements-prod.txt
+
+COPY . .
+
+RUN chmod +x /app/entrypoint.sh /app/entrypoint.prod.sh \
+    && DJANGO_SECRET_KEY=collectstatic-build-placeholder python manage.py collectstatic --noinput \
+    && useradd --create-home --uid 10001 kume \
+    && chown -R kume:kume /app
+
+USER kume
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://localhost:8000/health || exit 1
+
+ENTRYPOINT ["/app/entrypoint.prod.sh"]
+CMD ["gunicorn", "-c", "/app/gunicorn.conf.py", "kume.wsgi:application"]
